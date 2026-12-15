@@ -63,9 +63,9 @@ struct Panel: View {
           .bottom, 10)
       }
       HStack(spacing: 0) {
-        traffic("下载", "arrow.down.left", \.rx, .blue)
+        traffic("下载", "arrow.down", \.rx, .blue)
         Divider().frame(height: m.total == nil ? 18 : 34)
-        traffic("上传", "arrow.up.right", \.tx, .teal)
+        traffic("上传", "arrow.up", \.tx, .teal)
       }.padding(.vertical, 12)
         .background(.thinMaterial, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.055)) }
