@@ -9,7 +9,7 @@ enum Installation {
   ]
   static func prepare(remove: Bool, validateOnly: Bool = false) throws {
     guard getuid() != 0, validateOnly || Tunnel.current() == nil else {
-      throw Problem("请先断开 WGBar 隧道再管理助手")
+      throw Problem("请先断开 PrettyWG 隧道再管理助手")
     }
     let directory = "/private/tmp/wgbar-install-" + UUID().uuidString
     guard mkdir(directory, 0o700) == 0 else { throw Problem("创建安装目录失败") }
