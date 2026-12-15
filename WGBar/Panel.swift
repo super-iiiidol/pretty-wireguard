@@ -324,8 +324,9 @@ struct Panel: View {
         Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(color)
         Text(title)
         Spacer(minLength: 2)
-        Text(m.total.map { Counts.format($0[keyPath: key]) } ?? "—").monospacedDigit().lineLimit(1)
-          .foregroundStyle(.primary)
+        Text(
+          m.total.map { Counts.format($0[keyPath: key]) } ?? Counts.format(0)
+        ).monospacedDigit().lineLimit(1).foregroundStyle(.primary)
       }.font(m.total == nil ? .callout : .caption).foregroundStyle(.secondary)
       if m.total != nil {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
