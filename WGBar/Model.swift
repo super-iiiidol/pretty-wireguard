@@ -29,6 +29,7 @@ final class Model: ObservableObject {
   var generation = 0, meter = Meter()
   var tick: Timer?
   var open: (String) -> Void = { _ in }
+  var pin: (Bool) -> Void = { _ in }
   var active: String? { report.tunnel?.name }
   var total: Counts? { report.peers?.values.reduce(Counts(), +) }
   var color: NSColor {
@@ -54,25 +55,35 @@ final class Model: ObservableObject {
   func notify(_ s: String) {
     guard UserDefaults.standard.bool(forKey: "notify") else { return }
     let c = UNMutableNotificationContent()
-    c.title = "WGBar"
+    c.title = "PrettyWG"
     c.body = s
     UNUserNotificationCenter.current().add(
       .init(identifier: UUID().uuidString, content: c, trigger: nil))
   }
   func ask(_ s: String, _ action: String) -> Bool {
-    NSApp.activate(ignoringOtherApps: true)
-    let a = NSAlert()
-    a.messageText = s
-    a.addButton(withTitle: action)
-    a.addButton(withTitle: "取消")
-    return a.runModal() == .alertFirstButtonReturn
+    modal {
+      NSApp.activate(ignoringOtherApps: true)
+      let a = NSAlert()
+      a.messageText = s
+      a.addButton(withTitle: action)
+      a.addButton(withTitle: "取消")
+      return a.runModal() == .alertFirstButtonReturn
+    }
   }
   func error(_ e: Error) {
-    let a = NSAlert()
-    a.messageText = (e as? Problem)?.message ?? "文件操作失败，请检查权限和路径"
-    log(a.messageText)
-    NSApp.activate(ignoringOtherApps: true)
-    a.runModal()
+    modal {
+      let a = NSAlert()
+      a.messageText = (e as? Problem)?.message ?? "文件操作失败，请检查权限和路径"
+      log(a.messageText)
+      NSApp.activate(ignoringOtherApps: true)
+      a.runModal()
+    }
+  }
+  // 系统面板与弹窗出现时固定下拉面板，避免 transient 弹窗先被关闭。
+  private func modal<T>(_ body: () -> T) -> T {
+    pin(true)
+    defer { pin(false) }
+    return body()
   }
   func reload() {
     do {
@@ -136,7 +147,8 @@ final class Model: ObservableObject {
       Tunnel.find(n, owned: false) == nil
     else { throw Problem("配置使用中，请先断开") }
   }
-  func save(_ config: Config, name: String, original: String? = nil) throws {
+  @discardableResult
+  func save(_ config: Config, name: String, original: String? = nil) throws -> Bool {
     try guarded(name)
     if let original { try guarded(original) }
     let file = name + ".conf"
@@ -144,7 +156,7 @@ final class Model: ObservableObject {
     if let original, original != name, original.lowercased() == name.lowercased() {
       throw Problem("请使用不同名称")
     }
-    if exists && !ask("覆盖 \(file)？", "覆盖") { return }
+    if exists && !ask("覆盖 \(file)？", "覆盖") { return false }
     try guarded(name)
     try files.write(config, file: file, replace: exists)
     if let original, original != name {
@@ -153,38 +165,70 @@ final class Model: ObservableObject {
     }
     selected = name
     reload()
+    return true
   }
   func importFile(_ url: URL) {
-    do {
-      guard url.isFileURL, url.pathExtension == "conf" else { throw Problem("请选择 .conf 文件") }
-      var name = url.deletingPathExtension().lastPathComponent
-      if (try? Config.name(name)) == nil {
-        let a = NSAlert()
-        a.messageText = "请输入隧道名称"
-        a.informativeText = "原文件名不符合要求。请使用最多 15 位英文字母、数字或下划线。"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        a.accessoryView = field
-        a.addButton(withTitle: "导入")
-        a.addButton(withTitle: "取消")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        name = field.stringValue
-        try Config.name(name)
-      }
-      let dest = folder + "/" + name + ".conf"
-      if let a = try? FileManager.default.attributesOfItem(atPath: url.path),
-        let b = try? FileManager.default.attributesOfItem(atPath: dest),
-        a[.systemFileNumber] as? NSNumber == b[.systemFileNumber] as? NSNumber
-      {
-        throw Problem("原文件已在配置目录内")
-      }
-      try save(Files.load(url.path), name: name)
-    } catch { self.error(error) }
+    modal {
+      do {
+        guard url.isFileURL, url.pathExtension == "conf" else { throw Problem("请选择 .conf 文件") }
+        var name = url.deletingPathExtension().lastPathComponent
+        if (try? Config.name(name)) == nil {
+          let a = NSAlert()
+          a.messageText = "请输入隧道名称"
+          a.informativeText = "原文件名不符合要求。请使用最多 15 位英文字母、数字或下划线。"
+          let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+          a.accessoryView = field
+          a.addButton(withTitle: "导入")
+          a.addButton(withTitle: "取消")
+          guard a.runModal() == .alertFirstButtonReturn else { return }
+          name = field.stringValue
+          try Config.name(name)
+        }
+        let dest = folder + "/" + name + ".conf"
+        if let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+          let b = try? FileManager.default.attributesOfItem(atPath: dest),
+          a[.systemFileNumber] as? NSNumber == b[.systemFileNumber] as? NSNumber
+        {
+          throw Problem("原文件已在配置目录内")
+        }
+        try save(Files.load(url.path), name: name)
+      } catch { self.error(error) }
+    }
   }
   func picker() {
-    let p = NSOpenPanel()
-    p.allowsMultipleSelection = true
-    p.canChooseDirectories = false
-    if p.runModal() == .OK { p.urls.forEach(importFile) }
+    modal {
+      let p = NSOpenPanel()
+      p.allowsMultipleSelection = true
+      p.canChooseDirectories = false
+      if p.runModal() == .OK { p.urls.forEach(importFile) }
+    }
+  }
+  func export(_ n: String) {
+    modal {
+      let p = NSSavePanel()
+      p.nameFieldStringValue = n + ".conf"
+      p.message = "导出文件包含完整私钥，请妥善保管。"
+      guard p.runModal() == .OK, let url = p.url else { return }
+      do {
+        let f = Files(folder: url.deletingLastPathComponent().path)
+        let file = url.lastPathComponent
+        guard !(try f.exists(file)) else { throw Problem("请导出到新文件，避免覆盖现有配置") }
+        try f.write(files.read(n), file: file)
+      } catch { self.error(error) }
+    }
+  }
+  func delete(_ n: String) {
+    guard ask("永久删除 \(n).conf？", "删除") else { return }
+    do {
+      try guarded(n)
+      try files.remove(n)
+      reload()
+    } catch { self.error(error) }
+  }
+  func reveal(_ n: String) {
+    NSWorkspace.shared.activateFileViewerSelecting([
+      URL(fileURLWithPath: folder + "/" + n + ".conf")
+    ])
   }
   func change(_ next: String?, quit: Bool = false) {
     guard !busy else { return }

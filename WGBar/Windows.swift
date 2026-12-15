@@ -2,117 +2,6 @@ import ServiceManagement
 import SwiftUI
 import UserNotifications
 
-struct Manager: View {
-  @ObservedObject var m: Model
-  @State private var edit: Draft?
-  @State private var target = false
-  var body: some View {
-    VStack {
-      HStack {
-        Button("导入…", systemImage: "square.and.arrow.down") { m.picker() }
-        Button("新增", systemImage: "plus") { edit = Draft() }
-        Spacer()
-        Button("刷新", systemImage: "arrow.clockwise") { m.refresh() }
-      }
-      List(m.names, id: \.self) { n in
-        HStack {
-          Image(systemName: m.active == n ? "checkmark.shield.fill" : "shield")
-          Text(n).fontWeight(.medium)
-          if m.active == n || m.report.external.contains(n) {
-            Text("使用中").foregroundStyle(.secondary)
-          }
-          Spacer()
-          Button("查看与编辑") {
-            do { edit = Draft(original: n, name: n, text: try m.files.read(n).text) } catch {
-              m.error(error)
-            }
-          }
-          Button("导出…") {
-            let p = NSSavePanel()
-            p.nameFieldStringValue = n + ".conf"
-            p.message = "导出文件包含完整私钥，请妥善保管。"
-            if p.runModal() == .OK, let url = p.url {
-              do {
-                let f = Files(folder: url.deletingLastPathComponent().path)
-                let file = url.lastPathComponent
-                guard !(try f.exists(file)) else { throw Problem("请导出到新文件，避免覆盖现有配置") }
-                try f.write(m.files.read(n), file: file)
-              } catch { m.error(error) }
-            }
-          }
-          Button("删除", systemImage: "trash", role: .destructive) {
-            if m.ask("永久删除 \(n).conf？", "删除") {
-              do {
-                try m.guarded(n)
-                try m.files.remove(n)
-                m.reload()
-              } catch { m.error(error) }
-            }
-          }.labelStyle(.iconOnly).disabled(m.active == n || m.report.external.contains(n))
-        }.padding(.vertical, 5)
-      }.overlay {
-        if m.names.isEmpty {
-          ContentUnavailableView(
-            "拖入 .conf 文件", systemImage: "square.and.arrow.down",
-            description: Text("导入会保留原文件，拒绝含脚本的配置。"))
-        }
-      }
-      Text(m.folder).foregroundStyle(.secondary).textSelection(.enabled)
-    }.padding().frame(minWidth: 570, minHeight: 350).disabled(m.busy)
-      .dropDestination(for: URL.self) { urls, _ in
-        guard !m.busy else { return false }
-        urls.forEach(m.importFile)
-        return true
-      } isTargeted: {
-        target = $0
-      }
-      .overlay { if target { RoundedRectangle(cornerRadius: 12).stroke(.blue, lineWidth: 2) } }
-      .sheet(item: $edit) { draft in Editor(m: m, draft: draft) }
-      .onAppear { m.reload() }
-  }
-}
-struct Draft: Identifiable {
-  let id = UUID()
-  var original: String? = nil, name = "",
-    text =
-      "[Interface]\nPrivateKey = \nAddress = \n\n[Peer]\nPublicKey = \nEndpoint = \nAllowedIPs = \n"
-}
-struct Editor: View {
-  @ObservedObject var m: Model
-  @State var draft: Draft
-  @State var visible = false
-  @Environment(\.dismiss) var dismiss
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      TextField("配置名称（不含 .conf）", text: $draft.name)
-      Toggle("显示密钥并编辑配置", isOn: $visible)
-      Group {
-        if visible {
-          TextEditor(text: $draft.text).autocorrectionDisabled()
-        } else {
-          ScrollView {
-            Text((try? Config(draft.text).masked) ?? "开启上方选项以编辑配置").frame(
-              maxWidth: .infinity, alignment: .leading
-            ).textSelection(.enabled)
-          }
-        }
-      }.font(.system(.body, design: .monospaced)).padding(8).background(
-        .background, in: RoundedRectangle(cornerRadius: 8))
-      HStack {
-        Text("保存时会规范格式并移除注释。").foregroundStyle(.secondary)
-        Spacer()
-        Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button("保存") {
-          do {
-            try m.save(Config(draft.text), name: draft.name, original: draft.original)
-            dismiss()
-          } catch { m.error(error) }
-        }.keyboardShortcut(.defaultAction).disabled(m.busy)
-      }
-    }.padding(20).frame(width: 570, height: 460)
-  }
-}
-
 struct Preferences: View {
   @ObservedObject var m: Model
   @AppStorage("auto") var auto = false
@@ -187,7 +76,7 @@ struct Preferences: View {
           }
         }.disabled(m.busy || m.active != nil)
       }
-      Section("关于 WGBar 1.0") {
+      Section("关于 PrettyWG 1.0") {
         Button("检测 WireGuard 环境") {
           Task {
             info = await Task.detached {
@@ -231,7 +120,7 @@ struct HelperSettings: View {
     Section("管理员授权") {
       VStack(alignment: .leading, spacing: 8) {
         Label(status, systemImage: "lock.shield")
-        Text("安装时需管理员授权。助手只接受本用户绑定版本的 WGBar，日常连接、断开和读取握手无需重复输入密码。更新应用后可能需要重新绑定。").foregroundStyle(
+        Text("安装时需管理员授权。助手只接受本用户绑定版本的 PrettyWG，日常连接、断开和读取握手无需重复输入密码。更新应用后可能需要重新绑定。").foregroundStyle(
           .secondary
         ).font(.caption).fixedSize(horizontal: false, vertical: true)
         HStack {

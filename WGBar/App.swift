@@ -15,6 +15,7 @@ import UserNotifications
 @MainActor final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   let m = Model(), pop = NSPopover()
   var status: NSStatusItem!, windows = [String: NSWindow](), observer: Any?
+  var pins = 0
   func applicationDidFinishLaunching(_ notification: Notification) {
     UserDefaults.standard.register(defaults: ["interval": 15])
     NSApp.setActivationPolicy(UserDefaults.standard.bool(forKey: "dock") ? .regular : .accessory)
@@ -25,6 +26,7 @@ import UserNotifications
     pop.delegate = self
     pop.contentViewController = NSHostingController(rootView: Panel(m: m))
     m.open = { [weak self] in self?.show($0) }
+    m.pin = { [weak self] in self?.pin($0) }
     observer = m.objectWillChange.sink { [weak self] _ in
       DispatchQueue.main.async { self?.render() }
     }
@@ -63,11 +65,18 @@ import UserNotifications
         guard pop.isShown, pop.contentSize.width >= 332, pop.contentSize.height > 220 else {
           exit(3)
         }
-        for title in ["管理配置", "设置", "日志"] {
+        for title in ["设置", "日志"] {
           show(title)
           try? await Task.sleep(for: .milliseconds(250))
           guard let w = windows[title], w.isVisible, w.frame.width >= 400 else { exit(4) }
-          print(title, w.frame.size)
+          let area = (w.screen ?? NSScreen.main)?.visibleFrame
+          guard let area,
+            abs(w.frame.midX - area.midX) < 2, abs(w.frame.midY - area.midY) < 2
+          else {
+            print(title, w.frame)
+            exit(8)
+          }
+          print(title, w.frame.size, "centered")
           w.close()
         }
         print("PASS UI")
@@ -96,7 +105,7 @@ import UserNotifications
     guard let b = status.button else { return }
     b.image = m.menuIcon.image(for: m.phase, color: m.color)
     b.imagePosition = .imageLeading
-    b.toolTip = "WGBar · " + m.phase.rawValue
+    b.toolTip = "PrettyWG · " + m.phase.rawValue
     b.title =
       UserDefaults.standard.bool(forKey: "speed") && m.active != nil && m.total != nil
       ? " ↓\(Counts.format(m.rate.rx)) ↑\(Counts.format(m.rate.tx))/s" : ""
@@ -115,9 +124,13 @@ import UserNotifications
     m.expanded = false
     m.schedule()
   }
+  func pin(_ on: Bool) {
+    pins = max(0, pins + (on ? 1 : -1))
+    pop.behavior = pins > 0 ? .applicationDefined : .transient
+  }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
-    show("管理配置")
+    if !pop.isShown { toggle() }
     return true
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -126,19 +139,24 @@ import UserNotifications
   func show(_ s: String) {
     pop.performClose(nil)
     if windows[s] == nil {
-      let v: AnyView
-      switch s {
-      case "设置": v = AnyView(Preferences(m: m))
-      case "日志": v = AnyView(LogView(m: m))
-      default: v = AnyView(Manager(m: m))
-      }
+      let v = AnyView(s == "日志" ? AnyView(LogView(m: m)) : AnyView(Preferences(m: m)))
       let w = NSWindow(contentViewController: NSHostingController(rootView: v))
       w.title = s
+      w.styleMask = [.titled, .closable]
       w.isReleasedWhenClosed = false
-      w.center()
       windows[s] = w
     }
+    guard let w = windows[s] else { return }
     NSApp.activate(ignoringOtherApps: true)
-    windows[s]?.makeKeyAndOrderFront(nil)
+    w.contentViewController?.view.layoutSubtreeIfNeeded()
+    let fit = w.contentViewController?.view.fittingSize ?? .zero
+    if fit.width > 0, fit.height > 0 { w.setContentSize(fit) }
+    if let area = (status.button?.window?.screen ?? NSScreen.main)?.visibleFrame {
+      w.setFrameOrigin(
+        NSPoint(x: area.midX - w.frame.width / 2, y: area.midY - w.frame.height / 2))
+    } else {
+      w.center()
+    }
+    w.makeKeyAndOrderFront(nil)
   }
 }

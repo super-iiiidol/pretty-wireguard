@@ -1,10 +1,19 @@
 import SwiftUI
 
+struct Draft {
+  var original: String? = nil
+  var name = ""
+  var text =
+    "[Interface]\nPrivateKey = \nAddress = \n\n[Peer]\nPublicKey = \nEndpoint = \nAllowedIPs = \n"
+}
+
 struct Panel: View {
   @ObservedObject var m: Model
   @State private var choosing = false
   @State private var inspecting = false
   @State private var hover: String?
+  @State private var draft: Draft?
+  @State private var unmasked = false
   @Environment(\.accessibilityReduceMotion) private var still
   @Environment(\.accessibilityReduceTransparency) private var solid
   private var tint: Color {
@@ -19,6 +28,29 @@ struct Panel: View {
     m.active != nil ? "断开" : m.selected.isEmpty ? "添加配置" : "连接 " + m.selected
   }
   var body: some View {
+    VStack(spacing: 0) {
+      if draft != nil {
+        editor
+      } else {
+        home
+      }
+    }.buttonStyle(.plain).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 16)
+      .frame(width: 348).fixedSize(horizontal: false, vertical: true)
+      .background(alignment: .topLeading) {
+        if !solid {
+          RadialGradient(
+            colors: [tint.opacity(0.115), .clear], center: UnitPoint(x: 0.19, y: 0.46),
+            startRadius: 8, endRadius: 147
+          )
+          .frame(height: 200).allowsHitTesting(false)
+        }
+      }
+      .onChange(of: draft != nil) { m.objectWillChange.send() }
+      .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in
+        unmasked = false
+      }
+  }
+  private var home: some View {
     VStack(spacing: 0) {
       header
       hero.padding(.vertical, 18)
@@ -41,23 +73,12 @@ struct Panel: View {
       profiles.padding(.top, 16)
       Divider().padding(.vertical, 12)
       HStack(spacing: 16) {
-        Button("管理配置", systemImage: "slider.horizontal.3") { m.open("管理配置") }
         Button("日志", systemImage: "list.bullet.rectangle") { m.open("日志") }
         Spacer()
         Button("退出", systemImage: "rectangle.portrait.and.arrow.right") { NSApp.terminate(nil) }
           .disabled(m.busy)
       }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 4)
-    }.buttonStyle(.plain).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 16)
-      .frame(width: 348).fixedSize(horizontal: false, vertical: true)
-      .background(alignment: .topLeading) {
-        if !solid {
-          RadialGradient(
-            colors: [tint.opacity(0.115), .clear], center: UnitPoint(x: 0.19, y: 0.46),
-            startRadius: 8, endRadius: 147
-          )
-          .frame(height: 200).allowsHitTesting(false)
-        }
-      }
+    }
   }
   private var header: some View {
     HStack {
@@ -88,7 +109,7 @@ struct Panel: View {
     HStack(spacing: 17) {
       Button {
         if m.active == nil && m.selected.isEmpty {
-          m.open("管理配置")
+          m.picker()
         } else {
           m.change(m.active == nil ? m.selected : nil)
         }
@@ -161,23 +182,22 @@ struct Panel: View {
   }
   private var profiles: some View {
     VStack(spacing: 6) {
-      HStack {
+      HStack(spacing: 2) {
         Text("VPN 配置").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
         Spacer()
-        Button {
-          m.open("管理配置")
-          m.picker()
+        Menu {
+          Button("导入 .conf…", systemImage: "square.and.arrow.down") { m.picker() }
+          Button("新建配置", systemImage: "plus") { start(Draft()) }
         } label: {
           Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).frame(
             width: 26, height: 26
           ).contentShape(Circle())
-        }.help("导入配置").accessibilityLabel("导入配置").disabled(m.busy)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
+          .help("导入或新建配置").accessibilityLabel("导入或新建配置").disabled(m.busy)
       }.padding(.leading, 4)
       if m.names.isEmpty {
-        Button("导入 .conf 文件", systemImage: "square.and.arrow.down") {
-          m.open("管理配置")
-          m.picker()
-        }.foregroundStyle(.tint).frame(height: 38)
+        Button("导入 .conf 文件", systemImage: "square.and.arrow.down") { m.picker() }
+          .foregroundStyle(.tint).frame(maxWidth: .infinity).frame(height: 38).disabled(m.busy)
       } else {
         ScrollView {
           VStack(spacing: 2) {
@@ -185,27 +205,42 @@ struct Panel: View {
               let active = m.active == n
               let external = m.report.external.contains(n)
               let selected = n == m.selected
-              Button {
-                m.change(active ? nil : n)
-              } label: {
-                HStack(spacing: 10) {
-                  Image(systemName: active ? m.icon : selected ? "circle.inset.filled" : "circle")
-                    .font(.system(size: 15)).foregroundStyle(
-                      active ? tint : selected ? Color.accentColor : Color.secondary)
-                  Text(n).fontWeight(.medium)
-                  Spacer()
-                  Text(active ? "断开" : external ? "外部隧道" : m.active == nil ? "连接" : "切换").font(
-                    .callout
-                  ).foregroundStyle(.secondary)
-                }.padding(.horizontal, 12).frame(height: 40)
-                  .background(
-                    hover == n
-                      ? Color.primary.opacity(0.09)
-                      : active || selected ? Color.primary.opacity(0.05) : .clear,
-                    in: .rect(cornerRadius: 12)
-                  )
-                  .contentShape(Rectangle())
-              }.disabled(m.busy || external).onHover { inside in
+              HStack(spacing: 6) {
+                Button {
+                  m.change(active ? nil : n)
+                } label: {
+                  HStack(spacing: 10) {
+                    Image(systemName: active ? m.icon : selected ? "circle.inset.filled" : "circle")
+                      .font(.system(size: 15)).foregroundStyle(
+                        active ? tint : selected ? Color.accentColor : Color.secondary)
+                    Text(n).fontWeight(.medium).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(external ? "外部隧道" : active ? "断开" : m.active == nil ? "连接" : "切换")
+                      .font(.callout).foregroundStyle(.secondary).fixedSize()
+                  }.padding(.leading, 12).frame(height: 40).contentShape(Rectangle())
+                }.disabled(m.busy || external)
+                Menu {
+                  Button("查看与编辑", systemImage: "pencil") { edit(n) }
+                  Button("导出…", systemImage: "square.and.arrow.up") { m.export(n) }
+                  Button("在 Finder 中显示", systemImage: "folder") { m.reveal(n) }
+                  Divider()
+                  Button("删除…", systemImage: "trash", role: .destructive) { m.delete(n) }
+                    .disabled(active || external)
+                } label: {
+                  Image(systemName: "ellipsis.circle").font(.system(size: 14))
+                    .foregroundStyle(.secondary).frame(width: 22, height: 26)
+                    .contentShape(Rectangle())
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
+                  .padding(.trailing, 8).accessibilityLabel("管理 \(n)").help("管理 \(n)")
+                  .disabled(m.busy)
+              }
+              .background(
+                hover == n
+                  ? Color.primary.opacity(0.09)
+                  : active || selected ? Color.primary.opacity(0.05) : .clear,
+                in: .rect(cornerRadius: 12)
+              )
+              .onHover { inside in
                 if inside { hover = n } else if hover == n { hover = nil }
               }
             }
@@ -213,6 +248,73 @@ struct Panel: View {
         }.scrollBounceBehavior(.basedOnSize).frame(height: CGFloat(min(5, m.names.count) * 42 - 2))
       }
     }
+  }
+  private var editor: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 4) {
+        Button {
+          close()
+        } label: {
+          Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).frame(
+            width: 26, height: 26
+          ).contentShape(Rectangle())
+        }.help("返回配置列表").accessibilityLabel("返回配置列表")
+        Text(draft?.original == nil ? "新建配置" : "编辑配置").font(
+          .system(size: 14, weight: .semibold)
+        ).lineLimit(1)
+        Spacer(minLength: 0)
+      }.padding(.leading, 2)
+      TextField("配置名称（不含 .conf）", text: field(\.name)).textFieldStyle(.roundedBorder)
+        .font(.system(size: 13)).autocorrectionDisabled().accessibilityLabel("配置名称")
+      Toggle("显示密钥并编辑", isOn: $unmasked).font(.callout).foregroundStyle(.secondary)
+      Group {
+        if unmasked {
+          TextEditor(text: field(\.text)).font(.system(.body, design: .monospaced))
+            .autocorrectionDisabled().accessibilityLabel("配置内容")
+        } else {
+          ScrollView {
+            Text((try? Config(draft?.text ?? "").masked) ?? "开启「显示密钥并编辑」后可修改配置。")
+              .font(.system(.body, design: .monospaced))
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .textSelection(.enabled)
+          }.accessibilityLabel("配置内容（已遮蔽密钥）")
+        }
+      }.padding(8).frame(height: 200, alignment: .topLeading)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)) }
+      HStack(spacing: 8) {
+        Text("保存时规范格式并移除注释").font(.caption).foregroundStyle(.secondary)
+        Spacer(minLength: 4)
+        Button("取消") { close() }.buttonStyle(.bordered)
+        Button("保存") { save() }.buttonStyle(.borderedProminent).disabled(m.busy)
+          .keyboardShortcut(.defaultAction)
+      }
+    }
+  }
+  private func field(_ key: WritableKeyPath<Draft, String>) -> Binding<String> {
+    Binding(
+      get: { draft?[keyPath: key] ?? "" },
+      set: { value in draft?[keyPath: key] = value }
+    )
+  }
+  private func start(_ d: Draft) {
+    unmasked = false
+    draft = d
+  }
+  private func close() {
+    unmasked = false
+    draft = nil
+  }
+  private func edit(_ n: String) {
+    do {
+      start(Draft(original: n, name: n, text: try m.files.read(n).text))
+    } catch { m.error(error) }
+  }
+  private func save() {
+    guard let d = draft else { return }
+    do {
+      if try m.save(Config(d.text), name: d.name, original: d.original) { close() }
+    } catch { m.error(error) }
   }
   private func traffic(
     _ title: String, _ symbol: String, _ key: KeyPath<Counts, Double>, _ color: Color
